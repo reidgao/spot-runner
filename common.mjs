@@ -33,8 +33,8 @@ const STAMP = /^\d{8}-\d{6}$/;
 
 /**
  * Whether an image name is the prefix followed directly by a stamp(). The
- * prefix alone is not enough: ci-runner-unisong- also begins
- * ci-runner-unisong-website-20261114-153000, another repository's image.
+ * prefix alone is not enough: ci-runner-app- also begins
+ * ci-runner-app-website-20261114-153000, another repository's image.
  */
 export const isImageOf = (prefix, name) => name.startsWith(prefix) && STAMP.test(name.slice(prefix.length));
 

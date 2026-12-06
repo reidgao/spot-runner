@@ -1,6 +1,19 @@
 # spot-runner
 
-Run a GitHub Actions job on a big spot machine that is bought for the run and destroyed after it, on Alibaba Cloud, Google Cloud or Tencent Cloud. The machine registers as an ephemeral self-hosted runner, serves exactly one job, and is gone a few seconds after the job ends.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/tag/reidgao/spot-runner?label=release)](https://github.com/reidgao/spot-runner/tags)
+![Clouds](https://img.shields.io/badge/clouds-Alibaba%20%7C%20Google%20%7C%20Tencent-orange)
+![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
+
+**Rent a 96-core spot machine for one GitHub Actions job, then throw it away.**
+
+spot-runner buys a big spot machine on Alibaba Cloud, Google Cloud or Tencent Cloud, registers it as an ephemeral self-hosted runner, lets it serve exactly one job, and destroys it a few seconds after the job ends. A 2,500-test Playwright suite runs in about 4.5 minutes for under ¥1.
+
+- **Pay per run, by the second.** No idle runner fleet, no Kubernetes, no controller to host.
+- **Zero dependencies.** Plain Node 20 `fetch` and `node:crypto`; no SDK or third-party package runs next to your cloud keys.
+- **Keyless on Google Cloud.** Workload Identity Federation trusts the job's GitHub OIDC token.
+- **Safe by default.** No inbound traffic, no cloud credentials on the machine, least-privilege policies, and a sweep that destroys anything a failed run left behind.
+- **Online in about a minute** from a baked image, with automatic fallback to GitHub's runners when no spot machine can be bought.
 
 Each cloud has its own folder of composite actions:
 
@@ -179,7 +192,7 @@ jobs:
           node-versions: '22.23.4'
 ```
 
-Each repository bakes, boots from and prunes only its own images, and the two newest are kept. On Alibaba Cloud they are named `<prefix><timestamp>` (prefix `ci-runner-<repository>-` unless `image-prefix` sets one), and an image counts only when the timestamp follows the prefix directly, so `unisong` leaves `unisong-website`'s images alone. On Google Cloud each repository has its own image family, `ci-runner-<repository>`.
+Each repository bakes, boots from and prunes only its own images, and the two newest are kept. On Alibaba Cloud they are named `<prefix><timestamp>` (prefix `ci-runner-<repository>-` unless `image-prefix` sets one), and an image counts only when the timestamp follows the prefix directly, so `app` leaves `app-website`'s images alone. On Google Cloud each repository has its own image family, `ci-runner-<repository>`.
 
 ## The GitHub token
 
@@ -218,7 +231,7 @@ GCP_ACCESS_TOKEN="$(gcloud auth print-access-token)" GCP_PROJECT=my-ci-project n
 ## Versions
 
 - `@v2.1`: the layout above, a folder per cloud. On Alibaba Cloud an image belongs to a repository only when the timestamp follows its prefix directly.
-- `@v2`: the same layout, but on Alibaba Cloud every image whose name began with the repository's prefix counted as its own. A repository whose name begins another's, such as `unisong` and `unisong-website`, booted from whichever repository's image was newest, and its bake kept only the two newest images of both, deleting the other's. Move such a repository to `@v2.1`, or give it an `image-prefix` that begins no other repository's images.
+- `@v2`: the same layout, but on Alibaba Cloud every image whose name began with the repository's prefix counted as its own. A repository whose name begins another's, such as `app` and `app-website`, booted from whichever repository's image was newest, and its bake kept only the two newest images of both, deleting the other's. Move such a repository to `@v2.1`, or give it an `image-prefix` that begins no other repository's images.
 - `@v1`: the original Tencent Cloud actions at the repository root (`start`, `stop`, `sweep`), from when this repository was called `tencent-spot-runner`. They still work, and GitHub redirects the old repository name, but new workflows should use `@v2.1`.
 
 `main` may move ahead of the newest tag. Pin a tag, or a commit for full control.
@@ -228,3 +241,7 @@ GCP_ACCESS_TOKEN="$(gcloud auth print-access-token)" GCP_PROJECT=my-ci-project n
 - A reclaimed spot machine fails its job; rerun it. Alibaba Cloud never reclaims a machine in its first hour (`SpotDuration=1`). Google Cloud and Tencent Cloud can reclaim one at any time, with 30 seconds' and two minutes' notice.
 - Linux x86 machines with Ubuntu 24.04 only.
 - One job per machine. To run a matrix on one machine, run its parts in parallel inside a single job.
+
+## License
+
+[MIT](LICENSE). Spot machines cost real money: you are responsible for what the actions buy in your cloud accounts, so set a budget alert before you start.
