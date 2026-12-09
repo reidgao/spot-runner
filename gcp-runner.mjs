@@ -47,12 +47,12 @@ const PUBLIC_IMAGE = 'projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-
 const DEFAULT_SIZES = '[{"type":"c4d-highcpu-96"},{"type":"c4d-highcpu-48"}]';
 const DEFAULT_BUILDER_TYPES = 'c4d-highcpu-4 n2-highcpu-4 e2-standard-4';
 // These series boot only from Hyperdisk and need the gVNIC network card.
-const THIRD_GENERATION = /^(c4|c4a|c4d|n4|n4a|n4d|h4d|m4|x4|z4)-/;
+const THIRD_GENERATION = /^(c4|c4a|c4d|c4n|n4|n4a|n4d|h4d|m4|x4|z4)-/;
 const MAX_ATTEMPTS = 8;
 const BAKE_TIMEOUT_MS = 30 * 60_000;
 
 const project = () => required('GCP_PROJECT');
-const region = () => setting('GCP_REGION', 'us-central1');
+const region = () => setting('GCP_REGION', 'us-east1');
 /** Each repository bakes, boots from and prunes only its own image family. */
 const family = () => setting('SPOT_IMAGE_FAMILY', `ci-runner-${repoSlug()}`);
 const last = (url) => url.split('/').pop();

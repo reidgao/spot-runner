@@ -21,7 +21,7 @@ inputs:
     default: ''
   region:
     description: Region to build in; images are stored in the nearest multi-region and boot anywhere.
-    default: us-central1
+    default: us-east1
   image-family:
     description: This repository's image family (default ci-runner-<repository>).
     default: ''

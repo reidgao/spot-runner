@@ -30,7 +30,7 @@ inputs:
     default: ''
   region:
     description: Google Cloud region; every zone in it is tried.
-    default: us-central1
+    default: us-east1
   disk-gb:
     description: Boot disk size in GB.
     default: '100'
