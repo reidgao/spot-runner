@@ -9,7 +9,7 @@
 - **Its own network.** A VPC named `ci-runner` with automatic subnets and no firewall rule, so Google Cloud's implied rules let traffic out and nothing in.
 - **No credentials on the VM.** No service account is attached, so a job cannot reach your project.
 - **An ephemeral external IP** for outbound traffic.
-- **The right disk and network card for the type.** Third- and fourth-generation series (C4, C4D, N4 and the like) boot from Hyperdisk Balanced with a gVNIC card; older ones from a balanced persistent disk.
+- **The right disk and network card for the type.** Third- and fourth-generation series (C4, C4D, C4N, N4 and the like) boot from Hyperdisk Balanced with a gVNIC card; older ones from a balanced persistent disk.
 - **Labelled** `ci-runner=<repository>` and named `ci-<repository>-<run>-<attempt>`. The sweep deletes only VMs that carry the label.
 - **Boots from this repository's baked image family** (`ci-runner-<repository>`), or from the public Ubuntu 24.04 family when there is none yet.
 
@@ -43,7 +43,7 @@ The job on the VM saw a spot VM (`scheduling/preemptible` is `TRUE`) with no ser
 
 Use a project of its own for CI: the identity the workflow acts as can create and delete any VM in its project.
 
-Spot VMs count against the region's **Preemptible CPUs** quota when the project has one, and against the regular **CPUs** quota when it does not; either way also against the machine family's quota (such as **C4D CPUs**) and **CPUs (all regions)**. New projects start low, for example 24 C4D CPUs per region, so request what your largest type needs under IAM & Admin, Quotas. Google may refuse a large request on a new billing account; it can be asked again once the account has some history.
+Spot VMs count against the region's **Preemptible CPUs** quota when the project has one, and against the regular **CPUs** quota when it does not; either way also against the machine family's quota (such as **C4D CPUs**) and **CPUs (all regions)**. New projects start low, for example 24 C4D CPUs per region, so request what your largest type needs under IAM & Admin, Quotas (or with `gcloud quotas preferences create`). Auto-approval limits vary sharply by region: if `us-central1` denies a request, try other major regions such as `us-east1`, `europe-west4`, or `europe-west3` — they often auto-approve 100–150 C4D CPUs immediately. Keep **Preemptible CPUs** at 0 when your regular **CPUs** quota is already 200, so spot VMs draw from the higher regular pool.
 
 Set a budget alert in the billing console: no permission can cap how many VMs are bought.
 
@@ -139,7 +139,7 @@ The sweep and the bake take the same three sign-in inputs. If you already sign i
 | all | `access-token` | | A Google access token to use instead of the two above |
 | start, stop | `github-token` | | The registration token's source; see the overview |
 | start | `sizes` | `[{"type":"c4d-highcpu-96"},{"type":"c4d-highcpu-48"}]` | Machine types to try, best first. Extra fields come back in the `size` output |
-| start, bake | `region` | `us-central1` | Every zone of it is tried |
+| start, bake | `region` | `us-east1` | Every zone of it is tried |
 | start | `prepull-images` | | Docker images the job needs, pulled at boot when the image lacks them |
 | start | `disk-gb` | `100` | Boot disk size |
 | start | `max-run-minutes` | `90` | Google Cloud deletes the VM after this; keep it above the job's timeout |

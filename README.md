@@ -43,7 +43,7 @@ Use it only from **private** repositories. A self-hosted runner on a public repo
 | Price cap | `max-cny-per-hour`, also sent as the spot price limit | None needed: spot prices change at most once a month | `max-cny-per-hour` |
 | Destroys itself | 90 minutes after purchase, and it is never reclaimed in its first hour | After `max-run-minutes` (default 90), and when reclaimed | No; the sweep is the only backstop |
 | Baked image | Yes | Yes | No |
-| Default region | `ap-southeast-5` (Jakarta) | `us-central1` (Iowa) | `ap-hongkong` |
+| Default region | `ap-southeast-5` (Jakarta) | `us-east1` (South Carolina) | `ap-hongkong` |
 
 Measured with the same Playwright suite (about 2,500 tests):
 
