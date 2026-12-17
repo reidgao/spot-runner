@@ -166,7 +166,7 @@ jobs:
           access-key-secret: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
 ```
 
-One sweep covers every repository that uses the tool in that account and region (on Google Cloud, in that project).
+Alibaba Cloud and Google Cloud sweeps can cover multiple repositories. For Tencent Cloud, schedule a sweep in each repository to match the `ci-owner` tag added at launch.
 
 ### A baked image
 

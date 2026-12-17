@@ -14,6 +14,7 @@
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const HOST = 'cvm.tencentcloudapi.com';
 const SERVICE = 'cvm';
@@ -194,7 +195,7 @@ function bootScript({ repo, token, name, runnerVersion, images }) {
   ].join('\n');
 }
 
-function launchRequest({ offer, imageId, name, userData, diskGb }) {
+export function launchRequest({ repo, offer, imageId, name, userData, diskGb }) {
   return {
     InstanceChargeType: 'SPOTPAID',
     Placement: { Zone: offer.zone },
@@ -208,6 +209,9 @@ function launchRequest({ offer, imageId, name, userData, diskGb }) {
     },
     InstanceCount: 1,
     InstanceName: name,
+    TagSpecification: [
+      { ResourceType: 'instance', Tags: [{ Key: 'ci-owner', Value: repo }] },
+    ],
     // Set explicitly: by default a new password is mailed to the account on
     // every launch. Nobody ever uses this one, and it is not logged.
     LoginSettings: { Password: `Aa1!${randomBytes(12).toString('hex')}` },
@@ -265,7 +269,7 @@ async function start() {
   const images = setting('SPOT_PREPULL_IMAGES', '').split(/\s+/).filter(Boolean);
   const userData = bootScript({ repo, token, name, runnerVersion: tag.replace(/^v/, ''), images });
   const diskGb = Number(setting('SPOT_DISK_GB', '100'));
-  const { offer, instanceId } = await launch(offers, (item) => launchRequest({ offer: item, imageId, name, userData, diskGb }));
+  const { offer, instanceId } = await launch(offers, (item) => launchRequest({ repo, offer: item, imageId, name, userData, diskGb }));
   console.info(`Bought ${instanceId}: ${offer.type} in ${offer.zone}, ¥${offer.perHour}/hour`);
   setOutputs({ 'instance-id': instanceId, label: name, size: JSON.stringify(offer.size), 'per-hour': offer.perHour });
 
@@ -299,13 +303,19 @@ async function stop() {
   }
 }
 
-async function sweep() {
+export async function sweep() {
+  const repo = required('GITHUB_REPOSITORY');
   const prefixes = setting('SPOT_SWEEP_PREFIXES', NAME_PREFIX).split(/\s+/).filter(Boolean);
   const maxAgeMs = Number(setting('SPOT_MAX_AGE_MINUTES', '75')) * 60_000;
-  const { InstanceSet: instances } = await cvm('DescribeInstances', { Limit: 100 });
+  const { InstanceSet: instances } = await cvm('DescribeInstances', {
+    Limit: 100,
+    Filters: [{ Name: 'tag:ci-owner', Values: [repo] }],
+  });
   const stale = instances.filter(
     (item) =>
-      prefixes.some((prefix) => item.InstanceName.startsWith(prefix)) && Date.now() - Date.parse(item.CreatedTime) > maxAgeMs,
+      item.Tags?.some((tag) => tag.Key === 'ci-owner' && tag.Value === repo) &&
+      prefixes.some((prefix) => item.InstanceName.startsWith(prefix)) &&
+      Date.now() - Date.parse(item.CreatedTime) > maxAgeMs,
   );
   if (stale.length === 0) {
     console.info('No CI machine left behind');
@@ -316,13 +326,15 @@ async function sweep() {
   console.info(`Destroyed ${ids.join(', ')}`);
 }
 
-const commands = { start, stop, sweep };
-const command = commands[process.argv[2]];
-if (!command) {
-  console.error('usage: tencent-runner.mjs start|stop|sweep');
-  process.exit(2);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const commands = { start, stop, sweep };
+  const command = commands[process.argv[2]];
+  if (!command) {
+    console.error('usage: tencent-runner.mjs start|stop|sweep');
+    process.exit(2);
+  }
+  await command().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
 }
-await command().catch((error) => {
-  console.error(error.message);
-  process.exit(1);
-});
