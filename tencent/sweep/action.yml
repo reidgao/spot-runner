@@ -1,5 +1,5 @@
 name: Sweep leftover Tencent Cloud spot runners
-description: Destroy every CI machine older than the maximum age. Run it on a schedule from one repository; it covers the machines of every repository that uses this tool.
+description: Destroy expired spot runners tagged for this repository. Schedule a sweep in each repository.
 inputs:
   secret-id:
     description: Tencent Cloud SecretId.

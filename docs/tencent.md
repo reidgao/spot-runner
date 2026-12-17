@@ -6,7 +6,7 @@
 
 - **Spot, chosen by vCPU count.** You list vCPU counts; for each one the start action picks the cheapest x86 type with at least 2 GB of memory per vCPU (the SA, S, C, CA, M and MA families) that is for sale, under `max-cny-per-hour`.
 - **No inbound traffic.** The machine joins the account's default VPC and security group, so its first-boot script drops every inbound packet (`iptables -P INPUT DROP`) before it installs anything. A public IP carries outbound traffic at up to 100 Mbps, and the login password is random and never stored.
-- **Named** `ci-<repository>-<run>-<attempt>`, which the sweep uses.
+- **Tagged** `ci-owner=<owner>/<repository>` at launch. The sweep checks this tag, the `ci-<repository>-<run>-<attempt>` name prefix and the age. Restrict creation and termination to this tag in CAM as well. The tag is visible to anyone with access to instance metadata.
 - **Never destroys itself.** Tencent Cloud refuses a scheduled destroy (`ActionTimer`) on spot instances, so the sweep is the only backstop for a stop job that never ran. Run it on every run and on a schedule (below).
 
 ## Measured
@@ -97,7 +97,7 @@ The [overview's quick start](../README.md#quick-start) with Tencent Cloud's inpu
           secret-key: ${{ secrets.TENCENT_SECRET_KEY }}
 ```
 
-Keep a scheduled sweep in one repository as well (see the [overview](../README.md#a-sweep-on-a-schedule-too)): a run that never reaches its stop job leaves a machine running, and nothing else would destroy it.
+Schedule a sweep in each repository that launches Tencent runners. Use the same revision for start, stop and sweep. Before upgrading, drain runners created by older versions. Untagged machines and machines owned by a different repository are excluded.
 
 ## Inputs
 
@@ -124,5 +124,5 @@ Start outputs `ready`, `label`, `instance-id`, `size` and `per-hour` (the spot p
 ## Running it locally
 
 ```bash
-TENCENT_SECRET_ID=… TENCENT_SECRET_KEY=… SPOT_REGION=ap-hongkong node tencent-runner.mjs sweep
+GITHUB_REPOSITORY=example/widgets TENCENT_SECRET_ID=… TENCENT_SECRET_KEY=… SPOT_REGION=ap-hongkong node tencent-runner.mjs sweep
 ```
