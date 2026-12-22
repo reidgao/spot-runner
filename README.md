@@ -79,7 +79,7 @@ jobs:
       - id: spot
         # Fall back to GitHub's runners when no machine can be bought.
         continue-on-error: true
-        uses: reidgao/spot-runner/aliyun/start@v2.1
+        uses: reidgao/spot-runner/aliyun/start@v2.2
         with:
           access-key-id: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
           access-key-secret: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
@@ -104,7 +104,7 @@ jobs:
     if: ${{ always() && needs.spot-start.outputs.instance-id != '' }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: reidgao/spot-runner/aliyun/stop@v2.1
+      - uses: reidgao/spot-runner/aliyun/stop@v2.2
         with:
           access-key-id: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
           access-key-secret: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
@@ -112,7 +112,7 @@ jobs:
           instance-id: ${{ needs.spot-start.outputs.instance-id }}
           label: ${{ needs.spot-start.outputs.label }}
       - if: ${{ always() }}
-        uses: reidgao/spot-runner/aliyun/sweep@v2.1
+        uses: reidgao/spot-runner/aliyun/sweep@v2.2
         with:
           access-key-id: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
           access-key-secret: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
@@ -135,12 +135,12 @@ Give each cloud's start step `continue-on-error: true`, and run the next one onl
 ```yaml
       - id: aliyun
         continue-on-error: true
-        uses: reidgao/spot-runner/aliyun/start@v2.1
+        uses: reidgao/spot-runner/aliyun/start@v2.2
         with: { ... }
       - id: tencent
         if: ${{ steps.aliyun.outputs.ready != 'true' }}
         continue-on-error: true
-        uses: reidgao/spot-runner/tencent/start@v2.1
+        uses: reidgao/spot-runner/tencent/start@v2.2
         with: { ... }
 ```
 
@@ -160,7 +160,7 @@ jobs:
   sweep:
     runs-on: ubuntu-24.04
     steps:
-      - uses: reidgao/spot-runner/aliyun/sweep@v2.1
+      - uses: reidgao/spot-runner/aliyun/sweep@v2.2
         with:
           access-key-id: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
           access-key-secret: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
@@ -184,7 +184,7 @@ jobs:
     # Alibaba Cloud can take most of an hour to create an image.
     timeout-minutes: 90
     steps:
-      - uses: reidgao/spot-runner/aliyun/bake@v2.1
+      - uses: reidgao/spot-runner/aliyun/bake@v2.2
         with:
           access-key-id: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
           access-key-secret: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
@@ -196,7 +196,7 @@ Each repository bakes, boots from and prunes only its own images, and the two ne
 
 ## The GitHub token
 
-Every cloud needs a fine-grained GitHub token with **Administration: Read and write** on the repositories that use the runner, stored as a repository secret (the examples call it `RUNNER_REGISTRATION_PAT`). It is used only to get a runner registration token at start and to remove the runner at stop. A fine-grained token belongs to one user or one organization, so repositories under different owners need one token each.
+Every cloud needs a fine-grained GitHub token with **Administration: Read and write** on the repositories that use the runner, stored as a repository secret (the examples call it `RUNNER_REGISTRATION_PAT`). It is used only to register the machine's runner at start and to remove it again: at stop, or at start when no machine could be bought or its runner never came online. A fine-grained token belongs to one user or one organization, so repositories under different owners need one token each.
 
 To set one secret in several repositories with a single paste (nothing is echoed):
 
@@ -208,7 +208,7 @@ read -rs VALUE && for repo in owner/repo-a owner/repo-b; do printf %s "$VALUE" |
 
 - **Nothing reaches in.** The Alibaba and Google machines sit in a network of their own with no inbound rule: a security group without one, a VPC without firewall rules. The Tencent machines join the account's default network, so their first-boot script drops every inbound packet before it does anything else. A machine only talks out, to GitHub and the package mirrors.
 - **The machine holds no cloud credentials.** No RAM role, service account or CAM role is attached, so a job cannot reach your cloud account.
-- **The registration token is visible on the machine.** It travels in the first-boot script, which any process on the machine can read from the cloud's metadata service, and it lets whoever holds it register another runner to the repository for an hour. One more reason to run only trusted code, on private repositories. The token never appears in a log or on the console.
+- **The machine holds no registration token.** `start` registers the runner itself, just before it buys the machine, and hands the machine only that runner's [just-in-time configuration](https://docs.github.com/en/actions/reference/security/secure-use#using-just-in-time-runners). It travels in the first-boot script, so any process on the machine can read it from the cloud's metadata service. It is the key of that one runner, which GitHub removes after at most one job, not a token that registers more. The actions and the boot script print it nowhere: not in the workflow's log, the boot log or on the console. Only `sudo` notes it, with the command it runs, in the machine's own system log. A job still runs with the secrets its workflow gives it, so run only trusted code, on private repositories.
 - **Least privilege.** Each cloud's doc gives a policy that reaches only what the scripts call, in one region where the cloud allows it. A policy cannot cap how many machines are bought, so set a budget alert in each cloud's billing console.
 
 ## Running the scripts yourself
@@ -224,15 +224,16 @@ GCP_ACCESS_TOKEN="$(gcloud auth print-access-token)" GCP_PROJECT=my-ci-project n
 | File | Holds |
 | --- | --- |
 | `aliyun-runner.mjs`, `gcp-runner.mjs`, `tencent-runner.mjs` | Each cloud's API calls and the start, stop, sweep and bake commands |
-| `common.mjs` | Settings, polling, names, outputs and the GitHub API, shared by the Alibaba and Google scripts |
-| `common.test.mjs` | Tests for `common.mjs` |
+| `common.mjs` | Settings, polling, names, outputs and the GitHub API, shared by the Alibaba and Google scripts; the Tencent script shares the GitHub part |
 | `boot-scripts.mjs` | The first-boot scripts for Alibaba and Google: the bake, and the boot that serves one job |
+| `*.test.mjs` | The tests. `start.test.mjs` runs each cloud's `start` and `stop` against the stand-ins for the clouds and GitHub in `fake-clouds.mjs`, so it needs no key and buys nothing |
 
 ## Versions
 
-- `@v2.1`: the layout above, a folder per cloud. On Alibaba Cloud an image belongs to a repository only when the timestamp follows its prefix directly.
-- `@v2`: the same layout, but on Alibaba Cloud every image whose name began with the repository's prefix counted as its own. A repository whose name begins another's, such as `app` and `app-website`, booted from whichever repository's image was newest, and its bake kept only the two newest images of both, deleting the other's. Move such a repository to `@v2.1`, or give it an `image-prefix` that begins no other repository's images.
-- `@v1`: the original Tencent Cloud actions at the repository root (`start`, `stop`, `sweep`), from when this repository was called `tencent-spot-runner`. They still work, and GitHub redirects the old repository name, but new workflows should use `@v2.1`.
+- `@v2.2`: the runner starts from a just-in-time configuration, so the machine no longer holds a registration token. Its labels are now only `self-hosted` and its own name: ask for `runs-on: [self-hosted, <label>]`, because `linux` and `x64` no longer match. Google Cloud's default region is `us-east1` instead of `us-central1`. Tencent Cloud machines carry an owner tag that the sweep checks; [docs/tencent.md](docs/tencent.md) says what to do before you move to it.
+- `@v2.1`: the same layout, a folder per cloud. On Alibaba Cloud an image belongs to a repository only when the timestamp follows its prefix directly.
+- `@v2`: the same layout, but on Alibaba Cloud every image whose name began with the repository's prefix counted as its own. A repository whose name begins another's, such as `app` and `app-website`, booted from whichever repository's image was newest, and its bake kept only the two newest images of both, deleting the other's. Move such a repository to `@v2.1` or later, or give it an `image-prefix` that begins no other repository's images.
+- `@v1`: the original Tencent Cloud actions at the repository root (`start`, `stop`, `sweep`), from when this repository was called `tencent-spot-runner`. They still work, and GitHub redirects the old repository name, but new workflows should use `@v2.2`.
 
 `main` may move ahead of the newest tag. Pin a tag, or a commit for full control.
 
@@ -241,6 +242,8 @@ GCP_ACCESS_TOKEN="$(gcloud auth print-access-token)" GCP_PROJECT=my-ci-project n
 - A reclaimed spot machine fails its job; rerun it. Alibaba Cloud never reclaims a machine in its first hour (`SpotDuration=1`). Google Cloud and Tencent Cloud can reclaim one at any time, with 30 seconds' and two minutes' notice.
 - Linux x86 machines with Ubuntu 24.04 only.
 - One job per machine. To run a matrix on one machine, run its parts in parallel inside a single job.
+- One machine at a time per run. Its name comes from the run and the attempt, so a second `start` in the same run has to wait until the first machine is gone. Trying one cloud after another is fine, because a `start` that fails cleans up after itself.
+- A run that is cancelled after `start` registered the runner and before it bought a machine leaves an offline runner in the repository's list. GitHub removes it by itself.
 
 ## License
 

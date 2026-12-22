@@ -1,13 +1,15 @@
 /**
- * Helpers shared by aliyun-runner.mjs and gcp-runner.mjs: settings, polling,
- * names, the GitHub API and GitHub Actions outputs. tencent-runner.mjs
- * predates them and keeps its own copies.
+ * Helpers shared by the cloud scripts: settings, polling, names, the GitHub API
+ * and GitHub Actions outputs. tencent-runner.mjs predates them: it takes the
+ * GitHub part from here and keeps its own copies of the rest.
  */
 import { appendFileSync } from 'node:fs';
 
 export const NAME_PREFIX = 'ci-';
 export const POLL_MS = 3_000;
 export const RUNNER_ONLINE_TIMEOUT_MS = 8 * 60_000;
+/** The group every repository's runners belong to. */
+const DEFAULT_RUNNER_GROUP = 1;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const setting = (name, fallback) => process.env[name] || fallback;
@@ -102,12 +104,16 @@ export async function github(path, init = {}) {
         headers: {
           Accept: 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       }),
     'api.github.com',
   );
-  if (!response.ok) throw new Error(`GitHub ${path}: ${response.status}`);
+  if (!response.ok) {
+    const { message = '' } = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(`GitHub ${path}: ${response.status} ${message}`.trim()), { status: response.status });
+  }
   return response.status === 204 ? null : response.json();
 }
 
@@ -118,9 +124,6 @@ export async function findRunner(repo, name) {
 
 export const latestRunnerVersion = async () =>
   (await github('/repos/actions/runner/releases/latest')).tag_name.replace(/^v/, '');
-
-export const registrationToken = async (repo) =>
-  (await github(`/repos/${repo}/actions/runners/registration-token`, { method: 'POST' })).token;
 
 /** Waits for the runner, logging when the machine itself comes up. */
 export async function waitForRunner({ repo, name, boughtAt, isRunning }) {
@@ -139,12 +142,66 @@ export async function waitForRunner({ repo, name, boughtAt, isRunning }) {
   console.info(`Runner ${name} is online after ${secondsSince(boughtAt)} s`);
 }
 
+async function deleteRunner(repo, { id, name }) {
+  await github(`/repos/${repo}/actions/runners/${id}`, { method: 'DELETE' });
+  console.info(`Removed runner ${name}`);
+}
+
 /** Removes a runner registration if it is still there. */
 export async function removeRunner(repo, name) {
   const runner = await findRunner(repo, name);
-  if (!runner) return;
-  await github(`/repos/${repo}/actions/runners/${runner.id}`, { method: 'DELETE' });
-  console.info(`Removed runner ${runner.name}`);
+  if (runner) await deleteRunner(repo, runner);
+}
+
+/**
+ * Registers a runner and returns GitHub's answer: the runner, and its
+ * just-in-time configuration, which is this one runner's settings and key, good
+ * for at most one job. Anything on the machine can read what the machine starts
+ * with, and a registration token there would register more runners, with any
+ * labels.
+ */
+async function registerRunner({ repo, name, workFolder }) {
+  required('RUNNER_GITHUB_TOKEN');
+  const register = () =>
+    github(`/repos/${repo}/actions/runners/generate-jitconfig`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        runner_group_id: DEFAULT_RUNNER_GROUP,
+        // Jobs ask for both: runs-on: [self-hosted, <label>]. GitHub adds no
+        // default label to a runner registered this way.
+        labels: ['self-hosted', name],
+        work_folder: workFolder,
+      }),
+    });
+  try {
+    return await register();
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    const namesake = await findRunner(repo, name);
+    // Another start of the same run bought the machine that is behind it.
+    if (namesake?.status === 'online') throw error;
+    // Left over from the cloud tried before, or from a request that was sent
+    // again after a lost answer.
+    if (namesake) await deleteRunner(repo, namesake);
+    return await register();
+  }
+}
+
+/**
+ * Registers a runner, passes its configuration to `use`, and removes that
+ * runner again when `use` fails. GitHub lists the runner from the moment it
+ * hands out the configuration, so without this a machine that was never bought,
+ * or never came online, would leave it there.
+ */
+export async function withRunner({ repo, name, workFolder }, use) {
+  const { runner, encoded_jit_config: jitConfig } = await registerRunner({ repo, name, workFolder });
+  try {
+    return await use(jitConfig);
+  } catch (error) {
+    await deleteRunner(repo, runner).catch((failure) => console.warn(`Runner ${name} may still be registered: ${failure.message}`));
+    throw error;
+  }
 }
 
 /** Runs the command named on the command line. */

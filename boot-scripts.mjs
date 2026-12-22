@@ -16,7 +16,7 @@
 
 const RUNNER_DIR = '/home/ci/actions-runner';
 // Outside RUNNER_DIR, so replacing the runner keeps the tool cache.
-const WORK_DIR = '/home/ci/work';
+export const WORK_DIR = '/home/ci/work';
 
 export const BAKE_DONE = 'ci-bake: done';
 export const BAKE_FAILED = 'ci-bake: failed';
@@ -83,7 +83,7 @@ export function bakeScript({ runnerVersion, images, nodes }) {
   ].join('\n');
 }
 
-export function bootScript({ repo, token, name, runnerVersion, images }) {
+export function bootScript({ jitConfig, runnerVersion, images }) {
   return [
     ...header('/var/log/ci-runner.log'),
     'set -x',
@@ -98,10 +98,9 @@ export function bootScript({ repo, token, name, runnerVersion, images }) {
     `mkdir -p ${WORK_DIR}`,
     `chown ci:ci ${WORK_DIR}`,
     `cd ${RUNNER_DIR}`,
-    // Keeps the registration token out of the log and the console.
+    // Keeps the runner's configuration out of the log and the console.
     'set +x',
-    `sudo -u ci ./config.sh --unattended --ephemeral --disableupdate --url https://github.com/${repo} --token ${token} --name ${name} --labels ${name} --work ${WORK_DIR}`,
-    'sudo -u ci ./run.sh',
+    `sudo -u ci ./run.sh --jitconfig ${jitConfig}`,
     '',
   ].join('\n');
 }

@@ -106,7 +106,7 @@ The start and stop steps of the [overview's quick start](../README.md#quick-star
 ```yaml
       - id: spot
         continue-on-error: true
-        uses: reidgao/spot-runner/gcp/start@v2.1
+        uses: reidgao/spot-runner/gcp/start@v2.2
         with:
           project: my-ci-project
           workload-identity-provider: projects/123456789/locations/global/workloadIdentityPools/github/providers/github
@@ -117,7 +117,7 @@ The start and stop steps of the [overview's quick start](../README.md#quick-star
 ```
 
 ```yaml
-      - uses: reidgao/spot-runner/gcp/stop@v2.1
+      - uses: reidgao/spot-runner/gcp/stop@v2.2
         with:
           project: my-ci-project
           workload-identity-provider: projects/123456789/locations/global/workloadIdentityPools/github/providers/github
@@ -137,7 +137,7 @@ The sweep and the bake take the same three sign-in inputs. If you already sign i
 | all | `workload-identity-provider` | | The provider's full name, from the setup above |
 | all | `service-account` | | The account to act as; empty to use the federated token directly |
 | all | `access-token` | | A Google access token to use instead of the two above |
-| start, stop | `github-token` | | The registration token's source; see the overview |
+| start, stop | `github-token` | | Registers the runner and removes it; see the overview |
 | start | `sizes` | `[{"type":"c4d-highcpu-96"},{"type":"c4d-highcpu-48"}]` | Machine types to try, best first. Extra fields come back in the `size` output |
 | start, bake | `region` | `us-east1` | Every zone of it is tried |
 | start | `prepull-images` | | Docker images the job needs, pulled at boot when the image lacks them |
@@ -183,4 +183,4 @@ SPOT_SIZES='[{"type":"c4d-highcpu-8"}]' node gcp-runner.mjs start
 INSTANCE_ID=us-central1-a/ci-repo-test1-1 RUNNER_LABEL=ci-repo-test1-1 node gcp-runner.mjs stop
 ```
 
-The runner's name is also its label. Besides it, GitHub gives every runner the default labels `self-hosted`, `Linux` and `X64`, so a test runner can only serve a workflow that asks for its name or for `self-hosted` alone.
+The runner's name is also its label. Its only other label is `self-hosted`, so a test runner can only serve a workflow that asks for its name or for `self-hosted` alone.

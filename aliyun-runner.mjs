@@ -21,14 +21,13 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { bakeScript, bootScript } from './boot-scripts.mjs';
+import { WORK_DIR, bakeScript, bootScript } from './boot-scripts.mjs';
 import {
   NAME_PREFIX,
   isImageOf,
   isoSeconds,
   latestRunnerVersion,
   machineName,
-  registrationToken,
   removeRunner,
   repoSlug,
   withRetry,
@@ -40,6 +39,7 @@ import {
   stamp,
   waitFor,
   waitForRunner,
+  withRunner,
   words,
 } from './common.mjs';
 
@@ -56,6 +56,8 @@ const BAKE_TIMEOUT_MS = 30 * 60_000;
 // Creating an image from a 40 GB disk took 9 minutes once and over 45 the next day.
 const IMAGE_TIMEOUT_MS = 75 * 60_000;
 const AUTO_RELEASE_MINUTES = 90;
+/** Stands in for a runner's configuration, which is about 4 KB, so a dry run checks a script of full length. */
+const DRY_RUN_CONFIG = 'x'.repeat(6_000);
 
 const region = () => setting('ALIYUN_REGION', 'ap-southeast-5');
 /** Each repository bakes, boots from and prunes only its own images, named <prefix><stamp>. */
@@ -327,34 +329,38 @@ async function start() {
   if (offers.length === 0) throw new Error(`no spot machine of the wanted types for sale under ¥${maxPerHour}/hour`);
   console.info(`${offers.length} offers; first choice: ${offers[0].type} in ${offers[0].zone}, ¥${offers[0].perHour}/hour`);
 
-  const dryRun = process.env.SPOT_DRY_RUN === '1';
-  const [network, image, token, runnerVersion] = await Promise.all([
+  const [network, image, runnerVersion] = await Promise.all([
     ensureNetwork([...new Set(offers.map((offer) => offer.zone))]),
     bootImage(),
-    dryRun ? 'dry-run' : registrationToken(repo),
     latestRunnerVersion(),
   ]);
   console.info(`Booting from ${image.baked ? 'baked image' : 'public image'} ${image.label}`);
-  const userData = bootScript({ repo, token, name, runnerVersion, images: words('SPOT_PREPULL_IMAGES') });
   const diskGb = Number(setting('SPOT_DISK_GB', '100'));
-  const boughtAt = Date.now();
-  const { offer, instanceId } = await launch(offers, (item) =>
-    launchRequest({ offer: item, imageId: image.imageId, network, name, userData, diskGb, maxPerHour, repo }),
-  );
-  if (dryRun) {
+  const buy = (jitConfig) => {
+    const userData = bootScript({ jitConfig, runnerVersion, images: words('SPOT_PREPULL_IMAGES') });
+    return launch(offers, (item) =>
+      launchRequest({ offer: item, imageId: image.imageId, network, name, userData, diskGb, maxPerHour, repo }),
+    );
+  };
+  if (process.env.SPOT_DRY_RUN === '1') {
+    const { offer } = await buy(DRY_RUN_CONFIG);
     console.info(`Dry run passed for ${offer.type} in ${offer.zone}`);
     return;
   }
-  console.info(`Bought ${instanceId}: ${offer.type} in ${offer.zone}, ¥${offer.perHour}/hour`);
-  setOutputs({ 'instance-id': instanceId, label: name, size: JSON.stringify(offer.size), 'per-hour': offer.perHour });
 
-  try {
-    await waitForRunner({ repo, name, boughtAt, isRunning: async () => (await instance(instanceId))?.Status === 'Running' });
-    setOutputs({ ready: 'true' });
-  } catch (error) {
-    await destroy([instanceId]);
-    throw error;
-  }
+  await withRunner({ repo, name, workFolder: WORK_DIR }, async (jitConfig) => {
+    const boughtAt = Date.now();
+    const { offer, instanceId } = await buy(jitConfig);
+    console.info(`Bought ${instanceId}: ${offer.type} in ${offer.zone}, ¥${offer.perHour}/hour`);
+    setOutputs({ 'instance-id': instanceId, label: name, size: JSON.stringify(offer.size), 'per-hour': offer.perHour });
+    try {
+      await waitForRunner({ repo, name, boughtAt, isRunning: async () => (await instance(instanceId))?.Status === 'Running' });
+      setOutputs({ ready: 'true' });
+    } catch (error) {
+      await destroy([instanceId]);
+      throw error;
+    }
+  });
 }
 
 async function stop() {

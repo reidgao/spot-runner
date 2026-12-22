@@ -76,7 +76,7 @@ The [overview](../README.md#quick-start) has the start, test and stop jobs, the 
 | --- | --- | --- | --- |
 | all | `access-key-id`, `access-key-secret` | | The RAM user's AccessKey |
 | all but sweep | `region` | `ap-southeast-5` | The policy's region |
-| start, stop | `github-token` | | The registration token's source; see the overview |
+| start, stop | `github-token` | | Registers the runner and removes it; see the overview |
 | start | `sizes` | `[{"type":"ecs.g9ae.24xlarge"},{"type":"ecs.g9ae.16xlarge"}]` | Instance types to try, best first. Extra fields come back in the `size` output |
 | start | `max-cny-per-hour` | `20` | Offers above it are skipped, and it is sent as the spot price limit |
 | start | `prepull-images` | | Docker images the job needs, pulled at boot when the image lacks them |
@@ -116,7 +116,7 @@ ALIYUN_PROFILE=my-profile node aliyun-runner.mjs sweep
 ALIYUN_PROFILE=my-profile node aliyun-runner.mjs network
 ```
 
-With `SPOT_DRY_RUN=1`, `start` does everything but buy: it prints the offers and the image it would boot from, and sends the purchase as a dry run that Alibaba Cloud only checks. It still creates the network when it is missing.
+With `SPOT_DRY_RUN=1`, `start` registers no runner and buys nothing: it prints the offers and the image it would boot from, and sends the purchase, with a boot script of full length, as a dry run that Alibaba Cloud only checks. It still creates the network when it is missing.
 
 ```bash
 ALIYUN_PROFILE=my-profile SPOT_DRY_RUN=1 GITHUB_REPOSITORY=owner/repo GITHUB_RUN_ID=0 GITHUB_RUN_ATTEMPT=1 node aliyun-runner.mjs start
