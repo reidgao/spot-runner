@@ -6,9 +6,11 @@
  *
  * FAKE_STORY says what goes wrong, as a JSON list of: sold-out (no machine can
  * be bought), never-online (the runner does not connect), destroy-refused (the
- * cloud will not destroy the machine), leftover (a runner of the same name is
- * already registered) and lost-answer (GitHub registers the runner, but its
- * answer never arrives).
+ * cloud will not destroy the machine), leftover (an offline runner of the same
+ * name is already registered), taken (an online one is), removal-refused
+ * (GitHub will not remove a runner) and lost-answer (GitHub registers the
+ * runner, but its answer never arrives). The runner of another run is always
+ * registered too, ahead of the rest.
  */
 import { writeFileSync } from 'node:fs';
 
@@ -18,8 +20,15 @@ const decode = (text) => Buffer.from(text, 'base64').toString('utf8');
 
 /* ── What happened ───────────────────────────────────────────────────── */
 
-const report = { requests: [], registrations: [], runners: [], machine: 'none', script: '' };
+const report = {
+  requests: [],
+  registrations: [],
+  runners: [{ id: 98, name: 'ci-widgets-6-1', status: 'online' }],
+  machine: 'none',
+  script: '',
+};
 if (story.has('leftover')) report.runners.push({ id: 99, name: MACHINE, status: 'offline' });
+if (story.has('taken')) report.runners.push({ id: 99, name: MACHINE, status: 'online' });
 process.on('exit', () => writeFileSync(process.env.FAKE_REPORT, JSON.stringify(report)));
 
 /** The runner comes online only when the machine got the configuration GitHub gave for it. */
@@ -53,11 +62,13 @@ function register(body) {
   return [201, { runner: { id, name: body.name }, encoded_jit_config: config }];
 }
 
-function github(method, path, body) {
+function github(method, path, headers, body) {
   if (path === '/repos/actions/runner/releases/latest') return [200, { tag_name: 'v2.339.1' }];
+  if (headers.Authorization !== 'Bearer token') return [401, { message: 'Requires authentication' }];
   if (method === 'POST' && path === `${RUNNERS}/generate-jitconfig`) return register(body);
   if (method === 'GET' && path === RUNNERS) return [200, { runners: report.runners }];
   if (method === 'DELETE' && path.startsWith(`${RUNNERS}/`)) {
+    if (story.has('removal-refused')) return [403, { message: 'Refused' }];
     report.runners = report.runners.filter(({ id }) => `${RUNNERS}/${id}` !== path);
     return [204];
   }
@@ -116,7 +127,7 @@ const TENCENT = {
 /* ── In place of the network and the clock ───────────────────────────── */
 
 function answer(url, method, headers, body) {
-  if (url.host === 'api.github.com') return github(method, url.pathname, body);
+  if (url.host === 'api.github.com') return github(method, url.pathname, headers, body);
   if (url.host === 'compute.googleapis.com') return [200, google(method, url.pathname, body)];
   if (url.host === 'cvm.tencentcloudapi.com') return [200, { Response: TENCENT[headers['X-TC-Action']](body) }];
   if (url.host.endsWith('.aliyuncs.com')) return [200, ALIYUN[headers['x-acs-action']](url.searchParams)];

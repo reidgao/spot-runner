@@ -14,6 +14,10 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const NAME = 'ci-widgets-7-1';
 /** How every configuration in fake-clouds.mjs begins. */
 const CONFIG = 'Q09ORklH';
+/** How a boot script begins in base64, the form two of the clouds take it in. */
+const ENCODED_SCRIPT = Buffer.from('#!/bin/bash').toString('base64').slice(0, 12);
+/** Always registered as well, and none of this run's business. */
+const OTHER_RUN = { id: 98, name: 'ci-widgets-6-1', status: 'online' };
 
 const CLOUDS = {
   aliyun: {
@@ -58,10 +62,12 @@ function command(cloud, name, story = [], env = {}) {
   const outputs = Object.fromEntries(
     readFileSync(output, 'utf8').split('\n').filter(Boolean).map((line) => line.split(/=(.*)/s).slice(0, 2)),
   );
-  const result = { status, log: stdout + stderr, outputs, ...JSON.parse(readFileSync(report, 'utf8')) };
+  const log = stdout + stderr;
+  const { runners: [otherRun, ...runners], ...happened } = JSON.parse(readFileSync(report, 'utf8'));
   rmSync(dir, { recursive: true });
-  assert.ok(!result.log.includes(CONFIG), 'the runner configuration must never reach the job log');
-  return result;
+  assert.ok(!log.includes(CONFIG) && !log.includes(ENCODED_SCRIPT), 'the runner configuration must never reach the job log');
+  assert.deepEqual(otherRun, OTHER_RUN, "another run's runner must be left alone");
+  return { status, log, outputs, runners, ...happened };
 }
 
 for (const [cloud, { env, instance, folder }] of Object.entries(CLOUDS)) {
@@ -86,7 +92,7 @@ for (const [cloud, { env, instance, folder }] of Object.entries(CLOUDS)) {
     const holding = lines.flatMap((line, index) => (line.includes(CONFIG) ? [index] : []));
     const before = lines.slice(0, holding[0]);
     assert.equal(holding.length, 1);
-    assert.ok(before.lastIndexOf('set +x') > before.findLastIndex((line) => /^set -\w*x/.test(line)));
+    assert.ok(before.lastIndexOf('set +x') > before.findLastIndex((line) => /^set -(\w*x|o xtrace)/.test(line)));
   });
 
   test(`${cloud}: no runner stays behind when no machine can be bought`, () => {
@@ -116,6 +122,33 @@ for (const [cloud, { env, instance, folder }] of Object.entries(CLOUDS)) {
     assert.equal(status, 1);
     assert.equal(machine, 'running');
     assert.deepEqual(runners, []);
+  });
+
+  test(`${cloud}: a runner that cannot be removed does not hide why start failed`, () => {
+    const { status, log } = command(cloud, 'start', ['never-online', 'removal-refused']);
+
+    assert.equal(status, 1);
+    assert.match(log, new RegExp(`runner ${NAME}.*8 minutes`));
+    assert.match(log, /may still be registered: .*403 Refused/);
+  });
+
+  test(`${cloud}: start names the GitHub token when it is missing`, () => {
+    const { status, log, machine, requests } = command(cloud, 'start', [], { RUNNER_GITHUB_TOKEN: '' });
+
+    assert.equal(status, 1);
+    assert.match(log, /RUNNER_GITHUB_TOKEN is not set/);
+    assert.doesNotMatch(log, /may still be registered/);
+    assert.equal(machine, 'none');
+    assert.deepEqual(requests.filter((request) => request.includes('/actions/runners')), []);
+  });
+
+  test(`${cloud}: start leaves alone a runner of the same name that is online`, () => {
+    const { status, log, machine, runners } = command(cloud, 'start', ['taken']);
+
+    assert.equal(status, 1);
+    assert.match(log, /409 Already exists/);
+    assert.equal(machine, 'none');
+    assert.deepEqual(runners.map(({ id, status: state }) => [id, state]), [[99, 'online']]);
   });
 
   test(`${cloud}: start replaces a runner that an earlier attempt left under the same name`, () => {

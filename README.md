@@ -208,7 +208,7 @@ read -rs VALUE && for repo in owner/repo-a owner/repo-b; do printf %s "$VALUE" |
 
 - **Nothing reaches in.** The Alibaba and Google machines sit in a network of their own with no inbound rule: a security group without one, a VPC without firewall rules. The Tencent machines join the account's default network, so their first-boot script drops every inbound packet before it does anything else. A machine only talks out, to GitHub and the package mirrors.
 - **The machine holds no cloud credentials.** No RAM role, service account or CAM role is attached, so a job cannot reach your cloud account.
-- **The machine holds no registration token.** `start` registers the runner itself, just before it buys the machine, and hands the machine only that runner's [just-in-time configuration](https://docs.github.com/en/actions/reference/security/secure-use#using-just-in-time-runners). It travels in the first-boot script, so any process on the machine can read it from the cloud's metadata service. It is the key of that one runner, which GitHub removes after at most one job, not a token that registers more. It stays out of the workflow's log, the boot log and the console. A job still runs with the secrets its workflow gives it, so run only trusted code, on private repositories.
+- **The machine holds no registration token.** `start` registers the runner itself, just before it buys the machine, and hands the machine only that runner's [just-in-time configuration](https://docs.github.com/en/actions/reference/security/secure-use#using-just-in-time-runners). It travels in the first-boot script, so any process on the machine can read it from the cloud's metadata service. It is the key of that one runner, which GitHub removes after at most one job, not a token that registers more. The actions and the boot script print it nowhere: not in the workflow's log, the boot log or on the console. A job still runs with the secrets its workflow gives it, so run only trusted code, on private repositories.
 - **Least privilege.** Each cloud's doc gives a policy that reaches only what the scripts call, in one region where the cloud allows it. A policy cannot cap how many machines are bought, so set a budget alert in each cloud's billing console.
 
 ## Running the scripts yourself
@@ -242,7 +242,8 @@ GCP_ACCESS_TOKEN="$(gcloud auth print-access-token)" GCP_PROJECT=my-ci-project n
 - A reclaimed spot machine fails its job; rerun it. Alibaba Cloud never reclaims a machine in its first hour (`SpotDuration=1`). Google Cloud and Tencent Cloud can reclaim one at any time, with 30 seconds' and two minutes' notice.
 - Linux x86 machines with Ubuntu 24.04 only.
 - One job per machine. To run a matrix on one machine, run its parts in parallel inside a single job.
-- A run that is cancelled in the seconds between registering the runner and buying the machine leaves an offline runner in the repository's list. GitHub removes it after a day.
+- One machine at a time per run. Its name comes from the run and the attempt, so a second `start` in the same run has to wait until the first machine is gone. Trying one cloud after another is fine, because a `start` that fails cleans up after itself.
+- A run that is cancelled after `start` registered the runner and before it bought a machine leaves an offline runner in the repository's list. GitHub removes it by itself.
 
 ## License
 

@@ -142,21 +142,26 @@ export async function waitForRunner({ repo, name, boughtAt, isRunning }) {
   console.info(`Runner ${name} is online after ${secondsSince(boughtAt)} s`);
 }
 
+async function deleteRunner(repo, { id, name }) {
+  await github(`/repos/${repo}/actions/runners/${id}`, { method: 'DELETE' });
+  console.info(`Removed runner ${name}`);
+}
+
 /** Removes a runner registration if it is still there. */
 export async function removeRunner(repo, name) {
   const runner = await findRunner(repo, name);
-  if (!runner) return;
-  await github(`/repos/${repo}/actions/runners/${runner.id}`, { method: 'DELETE' });
-  console.info(`Removed runner ${runner.name}`);
+  if (runner) await deleteRunner(repo, runner);
 }
 
 /**
- * Registers a runner and returns its just-in-time configuration: this one
- * runner's settings and key, good for at most one job. Anything on the machine
- * can read what the machine starts with, and a registration token there would
- * register more runners, with any labels.
+ * Registers a runner and returns GitHub's answer: the runner, and its
+ * just-in-time configuration, which is this one runner's settings and key, good
+ * for at most one job. Anything on the machine can read what the machine starts
+ * with, and a registration token there would register more runners, with any
+ * labels.
  */
 async function registerRunner({ repo, name, workFolder }) {
+  required('RUNNER_GITHUB_TOKEN');
   const register = () =>
     github(`/repos/${repo}/actions/runners/generate-jitconfig`, {
       method: 'POST',
@@ -170,27 +175,31 @@ async function registerRunner({ repo, name, workFolder }) {
       }),
     });
   try {
-    return (await register()).encoded_jit_config;
+    return await register();
   } catch (error) {
     if (error.status !== 409) throw error;
-    // Only this run uses the name, so the runner is left over from the cloud
-    // tried before, or from a request that was sent again after a lost answer.
-    await removeRunner(repo, name);
-    return (await register()).encoded_jit_config;
+    const namesake = await findRunner(repo, name);
+    // Another start of the same run bought the machine that is behind it.
+    if (namesake?.status === 'online') throw error;
+    // Left over from the cloud tried before, or from a request that was sent
+    // again after a lost answer.
+    if (namesake) await deleteRunner(repo, namesake);
+    return await register();
   }
 }
 
 /**
- * Registers a runner, passes its configuration to `use`, and removes the runner
- * again when anything fails. GitHub lists the runner from the moment it hands
- * out the configuration, so without this a machine that was never bought, or
- * never came online, would leave it there.
+ * Registers a runner, passes its configuration to `use`, and removes that
+ * runner again when `use` fails. GitHub lists the runner from the moment it
+ * hands out the configuration, so without this a machine that was never bought,
+ * or never came online, would leave it there.
  */
 export async function withRunner({ repo, name, workFolder }, use) {
+  const { runner, encoded_jit_config: jitConfig } = await registerRunner({ repo, name, workFolder });
   try {
-    return await use(await registerRunner({ repo, name, workFolder }));
+    return await use(jitConfig);
   } catch (error) {
-    await removeRunner(repo, name).catch((failure) => console.warn(`Runner ${name} may still be registered: ${failure.message}`));
+    await deleteRunner(repo, runner).catch((failure) => console.warn(`Runner ${name} may still be registered: ${failure.message}`));
     throw error;
   }
 }
