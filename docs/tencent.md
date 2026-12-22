@@ -73,7 +73,7 @@ The [overview's quick start](../README.md#quick-start) with Tencent Cloud's inpu
 ```yaml
       - id: spot
         continue-on-error: true
-        uses: reidgao/spot-runner/tencent/start@v2.1
+        uses: reidgao/spot-runner/tencent/start@v2.2
         with:
           secret-id: ${{ secrets.TENCENT_SECRET_ID }}
           secret-key: ${{ secrets.TENCENT_SECRET_KEY }}
@@ -83,7 +83,7 @@ The [overview's quick start](../README.md#quick-start) with Tencent Cloud's inpu
 ```
 
 ```yaml
-      - uses: reidgao/spot-runner/tencent/stop@v2.1
+      - uses: reidgao/spot-runner/tencent/stop@v2.2
         with:
           secret-id: ${{ secrets.TENCENT_SECRET_ID }}
           secret-key: ${{ secrets.TENCENT_SECRET_KEY }}
@@ -91,7 +91,7 @@ The [overview's quick start](../README.md#quick-start) with Tencent Cloud's inpu
           instance-id: ${{ needs.spot-start.outputs.instance-id }}
           label: ${{ needs.spot-start.outputs.label }}
       - if: ${{ always() }}
-        uses: reidgao/spot-runner/tencent/sweep@v2.1
+        uses: reidgao/spot-runner/tencent/sweep@v2.2
         with:
           secret-id: ${{ secrets.TENCENT_SECRET_ID }}
           secret-key: ${{ secrets.TENCENT_SECRET_KEY }}
@@ -104,7 +104,7 @@ Schedule a sweep in each repository that launches Tencent runners. Use the same 
 | Action | Input | Default | Meaning |
 | --- | --- | --- | --- |
 | all | `secret-id`, `secret-key` | | The CAM sub-user's keys |
-| start, stop | `github-token` | | The registration token's source; see the overview |
+| start, stop | `github-token` | | Registers the runner and removes it; see the overview |
 | start | `sizes` | `[{"cpu":32},{"cpu":16}]` | vCPU counts to try, best first. Extra fields come back in the `size` output |
 | start | `max-cny-per-hour` | `5` | Highest spot price the run may pay |
 | start | `prepull-images` | | Docker images to pull at boot |

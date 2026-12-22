@@ -1,13 +1,15 @@
 /**
- * Helpers shared by aliyun-runner.mjs and gcp-runner.mjs: settings, polling,
- * names, the GitHub API and GitHub Actions outputs. tencent-runner.mjs
- * predates them and keeps its own copies.
+ * Helpers shared by the cloud scripts: settings, polling, names, the GitHub API
+ * and GitHub Actions outputs. tencent-runner.mjs predates them: it takes the
+ * GitHub part from here and keeps its own copies of the rest.
  */
 import { appendFileSync } from 'node:fs';
 
 export const NAME_PREFIX = 'ci-';
 export const POLL_MS = 3_000;
 export const RUNNER_ONLINE_TIMEOUT_MS = 8 * 60_000;
+/** The group every repository's runners belong to. */
+const DEFAULT_RUNNER_GROUP = 1;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const setting = (name, fallback) => process.env[name] || fallback;
@@ -102,12 +104,16 @@ export async function github(path, init = {}) {
         headers: {
           Accept: 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       }),
     'api.github.com',
   );
-  if (!response.ok) throw new Error(`GitHub ${path}: ${response.status}`);
+  if (!response.ok) {
+    const { message = '' } = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(`GitHub ${path}: ${response.status} ${message}`.trim()), { status: response.status });
+  }
   return response.status === 204 ? null : response.json();
 }
 
@@ -118,9 +124,6 @@ export async function findRunner(repo, name) {
 
 export const latestRunnerVersion = async () =>
   (await github('/repos/actions/runner/releases/latest')).tag_name.replace(/^v/, '');
-
-export const registrationToken = async (repo) =>
-  (await github(`/repos/${repo}/actions/runners/registration-token`, { method: 'POST' })).token;
 
 /** Waits for the runner, logging when the machine itself comes up. */
 export async function waitForRunner({ repo, name, boughtAt, isRunning }) {
@@ -145,6 +148,51 @@ export async function removeRunner(repo, name) {
   if (!runner) return;
   await github(`/repos/${repo}/actions/runners/${runner.id}`, { method: 'DELETE' });
   console.info(`Removed runner ${runner.name}`);
+}
+
+/**
+ * Registers a runner and returns its just-in-time configuration: this one
+ * runner's settings and key, good for at most one job. Anything on the machine
+ * can read what the machine starts with, and a registration token there would
+ * register more runners, with any labels.
+ */
+async function registerRunner({ repo, name, workFolder }) {
+  const register = () =>
+    github(`/repos/${repo}/actions/runners/generate-jitconfig`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        runner_group_id: DEFAULT_RUNNER_GROUP,
+        // Jobs ask for both: runs-on: [self-hosted, <label>]. GitHub adds no
+        // default label to a runner registered this way.
+        labels: ['self-hosted', name],
+        work_folder: workFolder,
+      }),
+    });
+  try {
+    return (await register()).encoded_jit_config;
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    // Only this run uses the name, so the runner is left over from the cloud
+    // tried before, or from a request that was sent again after a lost answer.
+    await removeRunner(repo, name);
+    return (await register()).encoded_jit_config;
+  }
+}
+
+/**
+ * Registers a runner, passes its configuration to `use`, and removes the runner
+ * again when anything fails. GitHub lists the runner from the moment it hands
+ * out the configuration, so without this a machine that was never bought, or
+ * never came online, would leave it there.
+ */
+export async function withRunner({ repo, name, workFolder }, use) {
+  try {
+    return await use(await registerRunner({ repo, name, workFolder }));
+  } catch (error) {
+    await removeRunner(repo, name).catch((failure) => console.warn(`Runner ${name} may still be registered: ${failure.message}`));
+    throw error;
+  }
 }
 
 /** Runs the command named on the command line. */

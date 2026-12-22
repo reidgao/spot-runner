@@ -15,6 +15,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { findRunner, latestRunnerVersion, removeRunner, withRunner } from './common.mjs';
 
 const HOST = 'cvm.tencentcloudapi.com';
 const SERVICE = 'cvm';
@@ -104,25 +105,7 @@ async function cvm(action, params = {}) {
   return result;
 }
 
-/* ── GitHub API ──────────────────────────────────────────────────────── */
-
-async function github(path, init = {}) {
-  const response = await fetch(`https://api.github.com${path}`, {
-    ...init,
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${required('RUNNER_GITHUB_TOKEN')}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-  });
-  if (!response.ok) throw new Error(`GitHub ${path}: ${response.status}`);
-  return response.status === 204 ? null : response.json();
-}
-
-async function findRunner(repo, name) {
-  const { runners } = await github(`/repos/${repo}/actions/runners?per_page=100`);
-  return runners.find((runner) => runner.name === name);
-}
+/* ── GitHub API, the rest of it from common.mjs ──────────────────────── */
 
 async function waitForRunner(repo, name) {
   const deadline = Date.now() + RUNNER_ONLINE_TIMEOUT_MS;
@@ -166,7 +149,7 @@ async function ubuntuImage() {
 }
 
 /** Runs once at first boot: close the machine, install Docker, then serve one job. */
-function bootScript({ repo, token, name, runnerVersion, images }) {
+function bootScript({ jitConfig, runnerVersion, images }) {
   const archive = `actions-runner-linux-x64-${runnerVersion}.tar.gz`;
   return [
     '#!/bin/bash',
@@ -187,10 +170,9 @@ function bootScript({ repo, token, name, runnerVersion, images }) {
     'tar xzf runner.tgz',
     './bin/installdependencies.sh',
     'chown -R ci:ci /home/ci',
-    // Keeps the registration token out of the log.
+    // Keeps the runner's configuration out of the log.
     'set +x',
-    `sudo -u ci ./config.sh --unattended --ephemeral --disableupdate --url https://github.com/${repo} --token ${token} --name ${name} --labels ${name}`,
-    'sudo -u ci ./run.sh',
+    `sudo -u ci ./run.sh --jitconfig ${jitConfig}`,
     '',
   ].join('\n');
 }
@@ -261,26 +243,24 @@ async function start() {
   if (offers.length === 0) throw new Error(`no spot machine of the wanted sizes for sale under ¥${maxPerHour}/hour`);
   console.info(`${offers.length} offers; first choice: ${offers[0].type} in ${offers[0].zone}, ¥${offers[0].perHour}/hour`);
 
-  const [imageId, { token }, { tag_name: tag }] = await Promise.all([
-    ubuntuImage(),
-    github(`/repos/${repo}/actions/runners/registration-token`, { method: 'POST' }),
-    github('/repos/actions/runner/releases/latest'),
-  ]);
+  const [imageId, runnerVersion] = await Promise.all([ubuntuImage(), latestRunnerVersion()]);
   const images = setting('SPOT_PREPULL_IMAGES', '').split(/\s+/).filter(Boolean);
-  const userData = bootScript({ repo, token, name, runnerVersion: tag.replace(/^v/, ''), images });
   const diskGb = Number(setting('SPOT_DISK_GB', '100'));
-  const { offer, instanceId } = await launch(offers, (item) => launchRequest({ repo, offer: item, imageId, name, userData, diskGb }));
-  console.info(`Bought ${instanceId}: ${offer.type} in ${offer.zone}, ¥${offer.perHour}/hour`);
-  setOutputs({ 'instance-id': instanceId, label: name, size: JSON.stringify(offer.size), 'per-hour': offer.perHour });
 
-  try {
-    await waitForRunner(repo, name);
-    console.info(`Runner ${name} is online`);
-    setOutputs({ ready: 'true' });
-  } catch (error) {
-    await cvm('TerminateInstances', { InstanceIds: [instanceId] });
-    throw error;
-  }
+  await withRunner({ repo, name }, async (jitConfig) => {
+    const userData = bootScript({ jitConfig, runnerVersion, images });
+    const { offer, instanceId } = await launch(offers, (item) => launchRequest({ repo, offer: item, imageId, name, userData, diskGb }));
+    console.info(`Bought ${instanceId}: ${offer.type} in ${offer.zone}, ¥${offer.perHour}/hour`);
+    setOutputs({ 'instance-id': instanceId, label: name, size: JSON.stringify(offer.size), 'per-hour': offer.perHour });
+    try {
+      await waitForRunner(repo, name);
+      console.info(`Runner ${name} is online`);
+      setOutputs({ ready: 'true' });
+    } catch (error) {
+      await cvm('TerminateInstances', { InstanceIds: [instanceId] });
+      throw error;
+    }
+  });
 }
 
 /** Gone already: start destroyed it after its runner never came online. */
@@ -296,11 +276,7 @@ async function stop() {
     if (!isGone(error)) throw error;
     console.info(`${instanceId} is already gone: ${error.message}`);
   }
-  const runner = await findRunner(repo, required('RUNNER_LABEL'));
-  if (runner) {
-    await github(`/repos/${repo}/actions/runners/${runner.id}`, { method: 'DELETE' });
-    console.info(`Removed runner ${runner.name}`);
-  }
+  await removeRunner(repo, required('RUNNER_LABEL'));
 }
 
 export async function sweep() {

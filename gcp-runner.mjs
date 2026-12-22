@@ -19,12 +19,11 @@
  * docs/gcp.md has the setup.
  */
 import { randomUUID } from 'node:crypto';
-import { BAKE_DONE, BAKE_FAILED, bakeScript, bootScript } from './boot-scripts.mjs';
+import { BAKE_DONE, BAKE_FAILED, WORK_DIR, bakeScript, bootScript } from './boot-scripts.mjs';
 import {
   NAME_PREFIX,
   latestRunnerVersion,
   machineName,
-  registrationToken,
   removeRunner,
   repoSlug,
   required,
@@ -36,6 +35,7 @@ import {
   waitFor,
   waitForRunner,
   withRetry,
+  withRunner,
   words,
 } from './common.mjs';
 
@@ -274,35 +274,32 @@ async function start() {
   if (candidates.length === 0) throw new Error(`none of the wanted types is offered in ${region()}`);
   console.info(`${candidates.length} offers; first choice: ${candidates[0].type} in ${candidates[0].zone}`);
 
-  const [, image, token, runnerVersion] = await Promise.all([
-    ensureNetwork(),
-    bootImage(),
-    registrationToken(repo),
-    latestRunnerVersion(),
-  ]);
+  const [, image, runnerVersion] = await Promise.all([ensureNetwork(), bootImage(), latestRunnerVersion()]);
   console.info(`Booting from ${image.baked ? 'baked image' : 'public image'} ${image.label}`);
-  const script = bootScript({ repo, token, name, runnerVersion, images: words('SPOT_PREPULL_IMAGES') });
   const diskGb = Number(setting('SPOT_DISK_GB', '100'));
   const maxMinutes = Number(setting('SPOT_MAX_RUN_MINUTES', '90'));
-  const boughtAt = Date.now();
-  const offer = await launch(candidates, (item) =>
-    instanceBody({ offer: item, name, image: image.image, script, diskGb, spot: true, maxMinutes }),
-  );
-  console.info(`Bought ${offer.zone}/${name}: ${offer.type}`);
-  setOutputs({ 'instance-id': `${offer.zone}/${name}`, label: name, size: JSON.stringify(offer.size) });
 
-  try {
-    await waitForRunner({
-      repo,
-      name,
-      boughtAt,
-      isRunning: async () => (await instance(offer.zone, name))?.status === 'RUNNING',
-    });
-    setOutputs({ ready: 'true' });
-  } catch (error) {
-    await destroy(offer.zone, name);
-    throw error;
-  }
+  await withRunner({ repo, name, workFolder: WORK_DIR }, async (jitConfig) => {
+    const script = bootScript({ jitConfig, runnerVersion, images: words('SPOT_PREPULL_IMAGES') });
+    const boughtAt = Date.now();
+    const offer = await launch(candidates, (item) =>
+      instanceBody({ offer: item, name, image: image.image, script, diskGb, spot: true, maxMinutes }),
+    );
+    console.info(`Bought ${offer.zone}/${name}: ${offer.type}`);
+    setOutputs({ 'instance-id': `${offer.zone}/${name}`, label: name, size: JSON.stringify(offer.size) });
+    try {
+      await waitForRunner({
+        repo,
+        name,
+        boughtAt,
+        isRunning: async () => (await instance(offer.zone, name))?.status === 'RUNNING',
+      });
+      setOutputs({ ready: 'true' });
+    } catch (error) {
+      await destroy(offer.zone, name);
+      throw error;
+    }
+  });
 }
 
 async function stop() {
